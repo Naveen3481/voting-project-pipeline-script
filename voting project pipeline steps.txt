@@ -1,0 +1,103 @@
+voting project
+--------------------------------------------------------------------------------
+pipeline {
+    agent any
+    environment {
+        DOCKERHUB_CREDS = credentials('docker')
+    }
+    stages {
+        stage('Download') {
+            steps {
+                git "https://github.com/Naveen3481/voting-master.git"
+            }
+        }
+        stage('Build Docker Images') {
+            steps {
+                sh 'cd vote && docker build -t naveen233/votingapp .'
+                sh 'cd result && docker build -t naveen233/resultapp .'
+                sh 'cd worker && docker build -t naveen233/workerapp .'
+            }
+        }
+        stage('Push to registry') {
+            steps {
+                sh 'docker login -u "$DOCKERHUB_CREDS_USR" -p "$DOCKERHUB_CREDS_PSW"'
+                sh 'docker push naveen233/votingapp'
+                sh 'docker push naveen233/resultapp'
+                sh 'docker push naveen233/workerapp'
+            }
+        }
+        stage('Deploy  to qa servers using Ansible and for  creating containers')
+        {
+            steps
+            {
+                sh 'ssh ubuntu@172.31.24.140 ansible-playbook project.yml -b'
+            }
+        }
+        stage('Download and Run selenium script and deleting containers created in qa servers')
+        {
+            steps
+            {
+                git 'https://github.com/IntelliqDevops/FunctionalTesting.git'
+                sh 'java -jar /var/lib/jenkins/workspace/endtoend/testing.jar'
+                sh 'ssh ubuntu@172.31.24.140 ansible-playbook delete.yml -b'
+            }
+        }
+        stage('Deploy to kubnertes cluster')
+        {
+            steps
+            {
+                sh 'ssh ec2-user@172.31.33.246 kubectl apply -f /home/ec2-user/kuberntes/votingproject/'
+            }
+        }
+    }
+-----------------------
+voting-master
+docker hub credentials to Jenkins
+ansible playbooks
+------------
+1.project.yml_
+-----------------
+---
+- name: setup voting app on mul qa ser
+  hosts: all
+  tasks:
+    - name: create voting app as container
+      docker_container:
+        name: voting-app
+        image: naveen233/votingapp
+        ports:
+          - 5050:80
+    - name: create inmemory db using redis
+      docker_container:
+        name: redis-app
+        image: redis
+
+    - name: create worker app as a container
+      docker_container:
+        name: worker-app
+        image: naveen233/workerapp
+
+    - name: create persistent db using postgres
+      docker_container:
+        name: postgres-app
+         image: postgres
+        env:
+          POSTGRES_PASSWORD: intelliqit
+          POSTGRES_USER: myuser
+          POSTF=GRES_DB: mydb
+
+    - name: create result app as container
+      docker_container:
+        name: result-app
+        image: naveen233/resultapp
+...
+2.delete.yml
+---------
+---
+- name: delete all containers from qa servers
+  hosts: all
+  tasks:
+    - name: delete containers
+      shell: docker rm -f $(docker ps -aq)
+...
+------------------------------------
